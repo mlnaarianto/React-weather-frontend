@@ -139,7 +139,7 @@ export default function WeatherPredictionsPage() {
       // Login -> endpoint admin, tidak login -> endpoint publik.
       // Token & auto-refresh ditangani interceptor di lib/api.ts
       const hasToken = !!localStorage.getItem('token');
-      const path = hasToken ? '/api/admin/weather-predictions' : '/api/public/weather-predictions';
+      const path = hasToken ? '/api/weather-predictions' : '/api/public/weather-predictions';
       const params = stationId !== 'ALL' ? { station_id: stationId } : undefined;
 
       const response = await api.get(path, { params });
@@ -244,7 +244,7 @@ export default function WeatherPredictionsPage() {
           user_id: activeUserId,
           latitude,
           longitude,
-          backend_url: `${API_URL}/api/admin/weather-predictions`,
+          backend_url: `${API_URL}/api/weather-predictions`,
           token,
         });
 
@@ -346,7 +346,7 @@ export default function WeatherPredictionsPage() {
 
     setDeletingId(id);
     try {
-      await api.delete(`/api/admin/weather-predictions/${id}`);
+      await api.delete(`/api/weather-predictions/${id}`);
       setNotice({ type: 'success', text: 'Log prediksi berhasil dihapus.' });
       await loadPredictions(selectedStationId);
     } catch (err) {
@@ -453,17 +453,15 @@ export default function WeatherPredictionsPage() {
       {/* ============ Notice ============ */}
       {notice && (
         <div
-          className={`relative overflow-hidden rounded-xl border p-3.5 text-xs font-medium ${
-            notice.type === 'success'
+          className={`relative overflow-hidden rounded-xl border p-3.5 text-xs font-medium ${notice.type === 'success'
               ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/5 dark:text-emerald-300'
               : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/5 dark:text-rose-300'
-          }`}
+            }`}
         >
           <div
             aria-hidden="true"
-            className={`absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent to-transparent ${
-              notice.type === 'success' ? 'via-emerald-500/60' : 'via-rose-500/60'
-            }`}
+            className={`absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent to-transparent ${notice.type === 'success' ? 'via-emerald-500/60' : 'via-rose-500/60'
+              }`}
           />
           <div className="flex items-start gap-2.5">
             <span className="mt-0.5 shrink-0">

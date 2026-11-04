@@ -114,7 +114,7 @@ export default function StationsPage() {
   const fetchStations = async () => {
     try {
       // Token & auto-refresh ditangani interceptor di lib/api.ts
-      const response = await api.get('/api/admin/stations');
+      const response = await api.get('/api/stations');
       const payload = response.data?.data ?? response.data;
       setStations(Array.isArray(payload) ? payload : []);
       setError('');
@@ -176,7 +176,7 @@ export default function StationsPage() {
     const seq = ++geocodeSeq.current;
     setIsLocating(true);
     try {
-      const response = await api.get('/api/admin/stations/reverse-geocode', {
+      const response = await api.get('/api/stations/reverse-geocode', {
         params: { lat, lon },
       });
       if (seq !== geocodeSeq.current) return; // sudah ada klik yang lebih baru
@@ -224,9 +224,9 @@ export default function StationsPage() {
     setFormError('');
     try {
       if (isEditMode && currentId) {
-        await api.put(`/api/admin/stations/${currentId}`, payload);
+        await api.put(`/api/stations/${currentId}`, payload);
       } else {
-        await api.post('/api/admin/stations', payload);
+        await api.post('/api/stations', payload);
       }
       setIsModalOpen(false);
       setNotice({
@@ -249,7 +249,7 @@ export default function StationsPage() {
     setDeletingId(item.id);
     setNotice(null);
     try {
-      await api.delete(`/api/admin/stations/${item.id}`);
+      await api.delete(`/api/stations/${item.id}`);
       setNotice({ type: 'success', text: `Kecamatan ${item.station_name} berhasil dihapus.` });
       await fetchStations();
     } catch (err) {
@@ -315,17 +315,15 @@ export default function StationsPage() {
       {/* ============ Notice ============ */}
       {notice && (
         <div
-          className={`relative overflow-hidden rounded-xl border p-3.5 text-xs font-medium ${
-            notice.type === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/5 dark:text-emerald-300'
-              : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/5 dark:text-rose-300'
-          }`}
+          className={`relative overflow-hidden rounded-xl border p-3.5 text-xs font-medium ${notice.type === 'success'
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/5 dark:text-emerald-300'
+            : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/5 dark:text-rose-300'
+            }`}
         >
           <div
             aria-hidden="true"
-            className={`absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent to-transparent ${
-              notice.type === 'success' ? 'via-emerald-500/60' : 'via-rose-500/60'
-            }`}
+            className={`absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent to-transparent ${notice.type === 'success' ? 'via-emerald-500/60' : 'via-rose-500/60'
+              }`}
           />
           <div className="flex items-start gap-2.5">
             <span className="mt-0.5 shrink-0">
@@ -368,11 +366,10 @@ export default function StationsPage() {
                       <strong className="block text-slate-900">{item.station_name}</strong>
                       <span className="mb-1 block text-slate-500">Kode: {item.station_code}</span>
                       <span
-                        className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold ${
-                          item.status_active
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : 'bg-amber-100 text-amber-700'
-                        }`}
+                        className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold ${item.status_active
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-amber-100 text-amber-700'
+                          }`}
                       >
                         {item.status_active ? 'AKTIF' : 'TIDAK AKTIF'}
                       </span>
@@ -453,16 +450,14 @@ export default function StationsPage() {
                     </td>
                     <td className="px-6 py-4">
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide ${
-                          item.status_active
-                            ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300'
-                            : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-300'
-                        }`}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide ${item.status_active
+                          ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300'
+                          : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-300'
+                          }`}
                       >
                         <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            item.status_active ? 'bg-emerald-500' : 'bg-amber-500'
-                          }`}
+                          className={`h-1.5 w-1.5 rounded-full ${item.status_active ? 'bg-emerald-500' : 'bg-amber-500'
+                            }`}
                           aria-hidden="true"
                         />
                         {item.status_active ? 'aktif' : 'tidak aktif'}

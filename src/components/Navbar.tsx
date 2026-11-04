@@ -16,7 +16,7 @@ interface NavbarProps {
   onToggleSidebar?: () => void;
   /** Klik ikon hamburger di mobile. */
   onToggleMobileSidebar?: () => void;
-  /** Href brand. Default: "/admin/dashboard". */
+  /** Href brand. Default: "/dashboard". */
   brandHref?: string;
   /** Callback custom saat logout. Default: logout() dari AuthContext (cabut sesi di server, redirect ke /login). */
   onLogout?: () => void;
@@ -27,7 +27,7 @@ interface NavbarProps {
 export default function Navbar({
   onToggleSidebar,
   onToggleMobileSidebar,
-  brandHref = '/admin/dashboard',
+  brandHref = '/dashboard',
   onLogout,
   fallbackAvatar = '/images/images1.png',
 }: NavbarProps) {
@@ -88,6 +88,9 @@ export default function Navbar({
   const displayRole = user?.role || '-';
   const displayEmail = user?.email || user?.username || '';
   const avatarSrc = user?.avatar || fallbackAvatar;
+
+  // Cek apakah user wajib ganti password
+  const mustChangePassword = user?.must_change_password === true;
 
   return (
     <nav className="relative z-50 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-3 text-slate-800 transition-colors duration-300 dark:border-slate-800 dark:bg-[#0b1220] dark:text-slate-100">
@@ -223,19 +226,23 @@ export default function Navbar({
                   </div>
                 </div>
 
-                {/* Link ke Halaman Profil */}
-                <Link
-                  to="/profile"
-                  onClick={() => setMenuOpen(false)}
-                  className="flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 transition-colors hover:bg-slate-100 hover:text-cyan-700 dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-cyan-300"
-                >
-                  <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                  </svg>
-                  Profil
-                </Link>
+                {/* Link ke Halaman Profil - HANYA MUNCUL JIKA TIDAK WAJIB GANTI PASSWORD */}
+                {!mustChangePassword && (
+                  <>
+                    <Link
+                      to="/profile"
+                      onClick={() => setMenuOpen(false)}
+                      className="flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 transition-colors hover:bg-slate-100 hover:text-cyan-700 dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-cyan-300"
+                    >
+                      <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                      </svg>
+                      Profil
+                    </Link>
 
-                <hr className="border-slate-200 dark:border-slate-800" />
+                    <hr className="border-slate-200 dark:border-slate-800" />
+                  </>
+                )}
 
                 <button
                   type="button"

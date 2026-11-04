@@ -30,7 +30,7 @@ export default function DashboardPage() {
     const fetchStats = async () => {
       try {
         // Token & auto-refresh ditangani interceptor di lib/api.ts
-        const res = await api.get('/api/admin/dashboard-stats');
+        const res = await api.get('/api/dashboard-stats');
         // Dukung respons { data: {...} } maupun langsung {...}
         const payload = res.data?.data ?? res.data;
         if (!cancelled) setStats({ ...INITIAL_STATS, ...payload });

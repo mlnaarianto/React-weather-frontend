@@ -61,6 +61,95 @@ function Banner({ notice }: { notice: Notice }) {
   );
 }
 
+/**
+ * Input password reusable dengan tombol ikon mata (show/hide).
+ * Dipakai untuk field "password saat ini", "password baru", dan "ulangi password baru".
+ */
+interface PasswordFieldProps {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  autoComplete?: string;
+  disabled?: boolean;
+  required?: boolean;
+  minLength?: number;
+  hint?: string;
+}
+
+function PasswordField({
+  id,
+  label,
+  value,
+  onChange,
+  placeholder,
+  autoComplete,
+  disabled,
+  required,
+  minLength,
+  hint,
+}: PasswordFieldProps) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
+        {label}
+      </label>
+      <div className="relative">
+        <input
+          id={id}
+          type={visible ? 'text' : 'password'}
+          autoComplete={autoComplete}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          disabled={disabled}
+          required={required}
+          minLength={minLength}
+          placeholder={placeholder}
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          className={`${inputClass} pr-10`}
+        />
+        <button
+          type="button"
+          onClick={() => setVisible((v) => !v)}
+          disabled={disabled}
+          aria-label={visible ? 'Sembunyikan password' : 'Tampilkan password'}
+          aria-pressed={visible}
+          className="absolute inset-y-0 right-0 flex items-center justify-center px-3 text-slate-500 transition-colors hover:text-cyan-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 disabled:opacity-50 dark:text-slate-400 dark:hover:text-cyan-300"
+        >
+          {visible ? (
+            // Ikon mata-tercoret (password terlihat, klik untuk sembunyikan)
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="1.8" stroke="currentColor">
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M3 3l18 18M10.477 10.484a2 2 0 102.828 2.828M9.363 5.365A10.477 10.477 0 0112 5c5.523 0 10 4.477 10 7-.065 1.09-.63 2.13-1.533 3.062M6.228 6.228C3.788 7.626 2 9.942 2 12c0 2.523 4.477 7 10 7 1.06 0 2.078-.195 3.032-.55"
+              />
+            </svg>
+          ) : (
+            // Ikon mata terbuka (password tersembunyi, klik untuk tampilkan)
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="1.8" stroke="currentColor">
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z"
+              />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          )}
+        </button>
+      </div>
+      {hint && (
+        <p id={`${id}-hint`} className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -77,7 +166,6 @@ export default function ProfilePage() {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPw, setShowPw] = useState(false);
   const [pwBusy, setPwBusy] = useState(false);
   const [pwNotice, setPwNotice] = useState<Notice>(null);
 
@@ -134,8 +222,6 @@ export default function ProfilePage() {
     setPhotoBusy(true);
     setPhotoNotice(null);
     try {
-      // Unggah lalu panggil /api/me. Helper ini memicu event sehingga
-      // AuthContext (Navbar & Sidebar) langsung ikut berubah.
       const me = await uploadProfilePhoto(file);
       setProfile({ ...profile, photo_url: me.avatar ?? null });
       setImgBroken(false);
@@ -154,7 +240,7 @@ export default function ProfilePage() {
     setPhotoBusy(true);
     setPhotoNotice(null);
     try {
-      await deleteProfilePhoto(); // memperbarui AuthContext otomatis
+      await deleteProfilePhoto();
       setProfile({ ...profile, photo_url: null });
       setPhotoNotice({ type: 'success', text: 'Foto profil dihapus.' });
     } catch (err) {
@@ -192,8 +278,6 @@ export default function ProfilePage() {
         new_password: newPassword,
         confirm_password: confirmPassword,
       });
-      // Backend sudah mencabut semua sesi dan menghapus cookie refresh_token.
-      // Bersihkan sisi client lalu arahkan ke login (reload penuh membersihkan semua state).
       setPwNotice({ type: 'success', text: 'Password diubah. Anda akan diarahkan ke halaman login.' });
       localStorage.removeItem('token');
       localStorage.removeItem('user');
@@ -330,68 +414,40 @@ export default function ProfilePage() {
         </p>
 
         <form onSubmit={submitPassword} className="mt-4 space-y-4" noValidate>
-          <div>
-            <label htmlFor="current-password" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-              Password saat ini
-            </label>
-            <input
-              id="current-password"
-              type={showPw ? 'text' : 'password'}
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              disabled={pwBusy}
-              required
-              className={inputClass}
-            />
-          </div>
+          <PasswordField
+            id="current-password"
+            label="Password saat ini"
+            value={currentPassword}
+            onChange={setCurrentPassword}
+            placeholder="Masukkan password saat ini"
+            autoComplete="current-password"
+            disabled={pwBusy}
+            required
+          />
 
-          <div>
-            <label htmlFor="new-password" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-              Password baru
-            </label>
-            <input
-              id="new-password"
-              type={showPw ? 'text' : 'password'}
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              disabled={pwBusy}
-              required
-              minLength={8}
-              aria-describedby="new-password-hint"
-              className={inputClass}
-            />
-            <p id="new-password-hint" className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Minimal 8 karakter, maksimal 72.
-            </p>
-          </div>
+          <PasswordField
+            id="new-password"
+            label="Password baru"
+            value={newPassword}
+            onChange={setNewPassword}
+            placeholder="Minimal 8 karakter"
+            autoComplete="new-password"
+            disabled={pwBusy}
+            required
+            minLength={8}
+            hint="Minimal 8 karakter, maksimal 72."
+          />
 
-          <div>
-            <label htmlFor="confirm-password" className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">
-              Ulangi password baru
-            </label>
-            <input
-              id="confirm-password"
-              type={showPw ? 'text' : 'password'}
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              disabled={pwBusy}
-              required
-              className={inputClass}
-            />
-          </div>
-
-          <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-            <input
-              type="checkbox"
-              checked={showPw}
-              onChange={(e) => setShowPw(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-cyan-600 focus-visible:ring-2 focus-visible:ring-cyan-400/60"
-            />
-            Tampilkan password
-          </label>
+          <PasswordField
+            id="confirm-password"
+            label="Ulangi password baru"
+            value={confirmPassword}
+            onChange={setConfirmPassword}
+            placeholder="Ketik ulang password baru"
+            autoComplete="new-password"
+            disabled={pwBusy}
+            required
+          />
 
           <Banner notice={pwNotice} />
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { API_URL, saveSession, fetchMe } from '../lib/api';
+import { API_URL, saveSession, fetchMe, getStoredUser } from '../lib/api'; // <-- Tambah getStoredUser
+import { fireError } from '../utils/swal'; // Pastikan path ini sesuai dengan project kamu
 
 type Theme = 'light' | 'dark';
 
@@ -41,29 +42,44 @@ export default function LoginPage() {
         { withCredentials: true },
       );
 
-      // Simpan token + data dasar + avatar (URL foto sudah dijadikan absolut di saveSession)
+      // Simpan token + data dasar + avatar
       saveSession(response.data.data);
 
-      // Ambil data lengkap dari /api/me (termasuk email).
-      // Kalau gagal, login tetap berhasil dengan data dasar dari /login.
+      // Ambil data lengkap dari /api/me (termasuk email, must_change_password, permissions)
       try {
         await fetchMe();
       } catch {
-        /* data dasar sudah cukup untuk lanjut */
+        /* data dasar dari /login sudah cukup untuk lanjut */
       }
 
       setMessage('Login Berhasil! Mengalihkan...');
 
       setTimeout(() => {
-        window.location.href = '/admin/dashboard';
+        // Ambil data user terbaru dari localStorage (hasil dari fetchMe)
+        const user = getStoredUser();
+        
+        if (user?.must_change_password) {
+          // Jika wajib ganti password, arahkan ke halaman ganti password
+          window.location.href = '/change-password';
+        } else {
+          // Jika normal, arahkan ke dashboard dengan pesan sukses
+          const successMsg = encodeURIComponent('Login berhasil! Selamat datang kembali.');
+          window.location.href = `/admin/dashboard?success=${successMsg}`;
+        }
       }, 500);
+      
     } catch (err: any) {
       setLoading(false);
-      setMessage(
+      const errorMsg =
         err.response?.data?.data?.error ||
-          err.response?.data?.error ||
-          'Login gagal, periksa kembali username atau password.',
-      );
+        err.response?.data?.error ||
+        'Login gagal, periksa kembali username atau password.';
+      
+      // Tampilkan error di dalam form (kotak merah)
+      setMessage(errorMsg);
+      
+      // Tampilkan error menggunakan SweetAlert2
+      fireError(errorMsg, 'Login Gagal');
     }
   };
 

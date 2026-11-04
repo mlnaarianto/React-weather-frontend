@@ -1,7 +1,12 @@
 // src/App.tsx
 import { useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
+
+// Context
+import { useAuth } from './context/AuthContext';
+
+// Pages
 import LoginPage from './pages/LoginPage';
 import AppLayout from './components/AppLayout';
 import DashboardPage from './pages/DashboardPage';
@@ -10,9 +15,12 @@ import WeatherPredictionsPage from './pages/WeatherPredictionsPage';
 import RbacPage from './pages/RbacPage';
 import RolesPermissionsPage from './pages/RolesPermissionsPage';
 import ProfilePage from './pages/ProfilePage';
+import UsersPage from './pages/UsersPage';
+import ChangePasswordPage from './pages/ChangePasswordPage';
 
 export default function App() {
   const [token, setToken] = useState<string | null>(localStorage.getItem('token'));
+  const { user } = useAuth();
 
   useEffect(() => {
     const handleStorageChange = () => {
@@ -22,6 +30,7 @@ export default function App() {
     return () => window.removeEventListener('storage', handleStorageChange);
   }, []);
 
+  // 1. Guard untuk memastikan user sudah login
   const ProtectedRoute = ({ children }: { children: ReactNode }) => {
     if (!token) {
       return <Navigate to="/login" replace />;
@@ -29,33 +38,45 @@ export default function App() {
     return children;
   };
 
+  // 2. Guard untuk memaksa ganti password
+  const RequirePasswordChanged = () => {
+    if (user?.must_change_password) {
+      return <Navigate to="/change-password" replace />;
+    }
+    return <Outlet />;
+  };
+
   return (
     <BrowserRouter>
       <Routes>
-        {/* ========================================== */}
-        {/* RUTE PUBLIK                                */}
-        {/* ========================================== */}
+        {/* RUTE PUBLIK */}
         <Route path="/" element={<Navigate to="/public/weather" replace />} />
-        <Route path="/login" element={token ? <Navigate to="/admin/dashboard" replace /> : <LoginPage />} />
-        <Route path="/public/weather" element={<div className="p-4 md:p-8 bg-slate-50 min-h-screen"><WeatherPredictionsPage /></div>} />
+        <Route path="/login" element={token ? <Navigate to="/dashboard" replace /> : <LoginPage />} />
+        <Route
+          path="/public/weather"
+          element={
+            <div className="p-4 md:p-8 bg-slate-50 min-h-screen">
+              <WeatherPredictionsPage />
+            </div>
+          }
+        />
 
-        {/* ========================================== */}
-        {/* RUTE TERPROTEKSI (Butuh Login)             */}
-        {/* Menggunakan Pathless Route agar layout tetap sama */}
-        {/* ========================================== */}
+        {/* RUTE TERPROTEKSI (Butuh Login) */}
         <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
-          
-          {/* RUTE ADMIN */}
-          <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
-          <Route path="/admin/dashboard" element={<DashboardPage />} />
-          <Route path="/admin/stations" element={<StationsPage />} />
-          <Route path="/admin/weather-predictions" element={<WeatherPredictionsPage />} />
-          <Route path="/admin/rbac" element={<RbacPage />} />
-          <Route path="/admin/roles-permissions" element={<RolesPermissionsPage />} />
 
-          {/* RUTE PROFIL (Di luar prefix /admin, tapi tetap di dalam Layout) */}
-          <Route path="/profile" element={<ProfilePage />} />
-          
+          {/* Halaman ganti password (bisa diakses saat terkunci) */}
+          <Route path="/change-password" element={<ChangePasswordPage />} />
+
+          {/* Rute yang dikunci sampai ganti password */}
+          <Route element={<RequirePasswordChanged />}>
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/stations" element={<StationsPage />} />
+            <Route path="/weather-predictions" element={<WeatherPredictionsPage />} />
+            <Route path="/rbac" element={<RbacPage />} />
+            <Route path="/roles-permissions" element={<RolesPermissionsPage />} />
+            <Route path="/users" element={<UsersPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+          </Route>
         </Route>
 
         {/* Fallback */}

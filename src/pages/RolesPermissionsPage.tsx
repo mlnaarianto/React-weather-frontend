@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { api } from '../lib/api';
 
@@ -37,27 +37,66 @@ function getErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-export default function RolesPermissionsPage() {
+// Kategorisasi permission untuk tampilan yang lebih ramah pengguna.
+// Urutan dicek: station → weather → role → user.
+function categorizePermission(name: string): string {
+  if (name.includes('station')) return 'Stations';
+  if (name.includes('weather')) return 'Weather Predictions';
+  if (name.includes('role')) return 'Roles';
+  if (name.includes('user')) return 'Users';
+  return 'Other';
+}
+
+const CATEGORY_ICON: Record<string, string> = {
+  Stations: 'M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z',
+  'Weather Predictions': 'M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z',
+  Roles: 'M12 3l8 4v5c0 4.5-3.4 8.4-8 9-4.6-.6-8-4.5-8-9V7l8-4z',
+  Users: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
+  Other: 'M5 12h14M12 5v14',
+};
+
+type Notice = { type: 'success' | 'error'; text: string } | null;
+
+export default function PermissionsPage() {
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [allPermissions, setAllPermissions] = useState<PermissionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
+  // Role yang sedang dipilih (null = belum pilih)
   const [selectedRole, setSelectedRole] = useState<RoleItem | null>(null);
-  const [selectedPermissionIds, setSelectedPermissionIds] = useState<string[]>([]);
+
+  // Permission yang sedang dicentang (state lokal, belum disimpan)
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  // Baseline permission milik role saat dipilih (untuk deteksi perubahan)
+  const [baselineIds, setBaselineIds] = useState<string[]>([]);
+
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [notice, setNotice] = useState<Notice>(null);
+
+  // Pencarian permission
+  const [search, setSearch] = useState('');
 
   const fetchData = async () => {
     setLoadError('');
     try {
-      // Token & auto-refresh ditangani interceptor di lib/api.ts
-      const response = await api.get('/api/admin/rbac');
+      const response = await api.get('/api/rbac');
       const resData = response.data?.data?.data || response.data?.data || response.data;
-      setRoles(resData.roles || []);
+      const fetchedRoles: RoleItem[] = resData.roles || [];
+      setRoles(fetchedRoles);
       setAllPermissions(resData.permissions || []);
+
+      // Kalau role yang dipilih sebelumnya masih ada, refresh datanya (agar
+      // baseline & permissionCount update), tapi jangan reset pilihan user.
+      setSelectedRole((prev) => {
+        if (!prev) return prev;
+        const prevId = getId(prev);
+        const fresh = fetchedRoles.find((r) => getId(r) === prevId);
+        return fresh ?? null;
+      });
     } catch (err) {
-      setLoadError(getErrorMessage(err, 'Gagal mengambil data Role & Permission.'));
+      setLoadError(getErrorMessage(err, 'Gagal mengambil data permission.'));
     } finally {
       setLoading(false);
     }
@@ -67,40 +106,88 @@ export default function RolesPermissionsPage() {
     fetchData();
   }, []);
 
-  const handleOpenEdit = (role: RoleItem) => {
+  /* ============ Pilih role ============ */
+  const handleSelectRole = (role: RoleItem) => {
     setNotice(null);
+    setSearch('');
     setSelectedRole(role);
-    setSelectedPermissionIds((role.permissions ?? []).map(getId));
+    const initial = (role.permissions ?? []).map(getId);
+    setSelectedIds(initial);
+    setBaselineIds(initial);
   };
 
-  const handleSavePermissions = async (e: FormEvent) => {
+  /* ============ Toggle permission ============ */
+  const togglePermission = (permId: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(permId) ? prev.filter((id) => id !== permId) : [...prev, permId],
+    );
+  };
+
+  /* ============ Toggle satu kategori (select all / clear all) ============ */
+  const toggleCategory = (categoryPerms: PermissionItem[], checked: boolean) => {
+    const ids = categoryPerms.map(getId);
+    if (checked) {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
+    } else {
+      const idSet = new Set(ids);
+      setSelectedIds((prev) => prev.filter((id) => !idSet.has(id)));
+    }
+  };
+
+  /* ============ Simpan ============ */
+  const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedRole || saving) return;
 
     setSaving(true);
     setNotice(null);
     try {
-      await api.put(`/api/admin/roles/${getId(selectedRole)}/permissions`, {
-        permission_ids: selectedPermissionIds,
+      await api.put(`/api/roles/${getId(selectedRole)}/permissions`, {
+        permission_ids: selectedIds,
       });
-      setNotice({ type: 'success', text: `Permission role ${selectedRole.name} berhasil diperbarui.` });
-      setSelectedRole(null);
+      setNotice({
+        type: 'success',
+        text: `Permission role "${selectedRole.name}" berhasil disimpan.`,
+      });
+      // Refresh data; role aktif akan otomatis diperbarui oleh fetchData.
       await fetchData();
+      // Setelah fetch, reset baseline ke state yang baru tersimpan.
+      setBaselineIds(selectedIds);
     } catch (err) {
-      console.error('DETAIL ERROR:', isAxiosError(err) ? err.response?.data : err);
-      setNotice({ type: 'error', text: getErrorMessage(err, 'Gagal memperbarui permission.') });
+      setNotice({ type: 'error', text: getErrorMessage(err, 'Gagal menyimpan permission.') });
     } finally {
       setSaving(false);
     }
   };
 
-  const handleCheckboxChange = (permId: string) => {
-    setSelectedPermissionIds((prev) =>
-      prev.includes(permId) ? prev.filter((id) => id !== permId) : [...prev, permId],
-    );
-  };
+  /* ============ Derived: grouping permission ============ */
+  const groupedPermissions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = q
+      ? allPermissions.filter((p) => p.name.toLowerCase().includes(q))
+      : allPermissions;
 
-  /* ============ Header reusable ============ */
+    const groups: Record<string, PermissionItem[]> = {};
+    for (const perm of filtered) {
+      const cat = categorizePermission(perm.name);
+      if (!groups[cat]) groups[cat] = [];
+      groups[cat].push(perm);
+    }
+    // Sort kategori alfabetis
+    const sortedKeys = Object.keys(groups).sort((a, b) => a.localeCompare(b));
+    return sortedKeys.map((key) => ({
+      category: key,
+      permissions: groups[key].sort((a, b) => a.name.localeCompare(b.name)),
+    }));
+  }, [allPermissions, search]);
+
+  const hasChanges = useMemo(() => {
+    if (selectedIds.length !== baselineIds.length) return true;
+    const set = new Set(baselineIds);
+    return selectedIds.some((id) => !set.has(id));
+  }, [selectedIds, baselineIds]);
+
+  /* ============ Header ============ */
   const Header = (
     <div>
       <div className="mb-2 inline-flex w-fit items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/5 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-700 dark:border-cyan-400/25 dark:bg-cyan-400/5 dark:text-cyan-300">
@@ -108,21 +195,20 @@ export default function RolesPermissionsPage() {
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-60" />
           <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-cyan-500" />
         </span>
-        rbac · roles
+        rbac · permissions
       </div>
       <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 sm:text-3xl">
         Kelola{' '}
         <span className="bg-gradient-to-r from-cyan-600 via-cyan-500 to-amber-500 bg-clip-text text-transparent dark:from-cyan-300 dark:via-cyan-400 dark:to-amber-300">
-          Role &amp; Permission
+          Permission
         </span>
       </h1>
       <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-        Kelola daftar role dan permission yang dimiliki setiap role.
+        Pilih role di kiri, lalu centang permission yang ingin diberikan.
       </p>
     </div>
   );
 
-  /* ============ Loading state ============ */
   if (loading) {
     return (
       <div className="space-y-6">
@@ -133,13 +219,12 @@ export default function RolesPermissionsPage() {
             <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.25" strokeWidth="4" />
             <path d="M22 12a10 10 0 00-10-10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
           </svg>
-          <span className="font-medium">Memuat data sistem...</span>
+          <span className="font-medium">Memuat data permission...</span>
         </div>
       </div>
     );
   }
 
-  /* ============ Error state ============ */
   if (loadError) {
     return (
       <div className="space-y-6">
@@ -163,9 +248,6 @@ export default function RolesPermissionsPage() {
                 }}
                 className="mt-3 inline-flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 shadow-sm ring-1 ring-rose-200 transition-colors hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-500/30 dark:hover:bg-rose-500/20"
               >
-                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
                 Coba lagi
               </button>
             </div>
@@ -177,13 +259,10 @@ export default function RolesPermissionsPage() {
 
   return (
     <div className="space-y-6">
-      {/* ============ Header ============ */}
       {Header}
 
-      {/* Divider */}
       <div className="h-px bg-gradient-to-r from-transparent via-cyan-400/40 to-transparent" />
 
-      {/* ============ Notice ============ */}
       {notice && (
         <div
           className={`relative overflow-hidden rounded-xl border p-3.5 text-xs font-medium ${
@@ -198,202 +277,284 @@ export default function RolesPermissionsPage() {
               notice.type === 'success' ? 'via-emerald-500/60' : 'via-rose-500/60'
             }`}
           />
-          <div className="flex items-start gap-2.5">
-            <span className="mt-0.5 shrink-0">
-              {notice.type === 'success' ? (
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="2.2" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-              ) : (
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="2.2" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m0 3.75h.008v.008H12v-.008zM21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-              )}
-            </span>
-            <span className="leading-relaxed">{notice.text}</span>
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2.5">
+              <span className="mt-0.5 shrink-0">
+                {notice.type === 'success' ? (
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="2.2" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                ) : (
+                  <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="2.2" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m0 3.75h.008v.008H12v-.008zM21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                )}
+              </span>
+              <span className="leading-relaxed">{notice.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="shrink-0 text-current opacity-60 hover:opacity-100"
+              aria-label="Tutup notifikasi"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" strokeWidth="2.4" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
           </div>
         </div>
       )}
 
-      {/* ============ Section label ============ */}
-      <div className="flex items-center justify-between">
-        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-slate-400 dark:text-slate-500">
-          role · permission
-        </p>
-        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500">
-          {roles.length} role · {allPermissions.length} permission
-        </span>
-      </div>
+      {/* ============ Layout 2 kolom ============ */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)]">
+        {/* -------- Sidebar: daftar role -------- */}
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#0b1220]">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/40">
+            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Pilih Role</h3>
+            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500">
+              {roles.length}
+            </span>
+          </div>
 
-      {/* ============ Tabel Role ============ */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#0b1220]">
-        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-6 py-3.5 dark:border-slate-800 dark:bg-slate-900/40">
-          <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-            Daftar Role &amp; Permission
-          </h3>
-          <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500">
-            roles
-          </span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/50 font-mono text-[10px] uppercase tracking-[0.16em] text-slate-500 dark:border-slate-800 dark:bg-slate-900/20 dark:text-slate-400">
-                <th className="px-6 py-3">Nama Role</th>
-                <th className="px-6 py-3">Permission Aktif</th>
-                <th className="px-6 py-3 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 text-sm text-slate-700 dark:divide-slate-800 dark:text-slate-300">
-              {roles.length > 0 ? (
-                roles.map((role, index) => (
-                  <tr
-                    key={getId(role) || index}
-                    className="transition-colors hover:bg-slate-50/50 dark:hover:bg-white/[0.02]"
-                  >
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-cyan-500 to-indigo-500 text-[11px] font-bold text-white">
+          <ul className="max-h-[520px] overflow-y-auto p-2">
+            {roles.length === 0 ? (
+              <li className="px-3 py-6 text-center text-xs italic text-slate-400 dark:text-slate-500">
+                Belum ada role. Buat role dulu di halaman Roles.
+              </li>
+            ) : (
+              roles.map((role, index) => {
+                const roleId = getId(role) || String(index);
+                const isActive = selectedRole && getId(selectedRole) === roleId;
+                const permCount = role.permissions?.length ?? 0;
+                return (
+                  <li key={roleId}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectRole(role)}
+                      className={`mb-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${
+                        isActive
+                          ? 'bg-cyan-500/10 text-cyan-700 ring-1 ring-cyan-500/30 dark:bg-cyan-400/10 dark:text-cyan-300 dark:ring-cyan-400/30'
+                          : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-[10px] font-bold text-white ${
+                            isActive
+                              ? 'bg-gradient-to-br from-cyan-500 to-indigo-500'
+                              : 'bg-gradient-to-br from-slate-400 to-slate-500'
+                          }`}
+                        >
                           {role.name.slice(0, 2).toUpperCase()}
                         </span>
-                        <span className="font-medium text-slate-900 dark:text-slate-100">
-                          {role.name}
-                        </span>
+                        <span className="truncate font-medium">{role.name}</span>
                       </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex flex-wrap gap-1.5">
-                        {role.permissions && role.permissions.length > 0 ? (
-                          role.permissions.map((perm) => (
-                            <span
-                              key={perm.name}
-                              className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300"
-                            >
-                              {perm.name}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="font-mono text-[10px] uppercase tracking-wide text-slate-400 italic dark:text-slate-500">
-                            tanpa permission
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <button
-                        onClick={() => handleOpenEdit(role)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-cyan-400/50 hover:text-cyan-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-200 dark:hover:border-cyan-400/40 dark:hover:text-cyan-300"
+                      <span
+                        className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                          isActive
+                            ? 'bg-cyan-500/20 text-cyan-800 dark:bg-cyan-400/20 dark:text-cyan-200'
+                            : 'bg-slate-200/70 text-slate-600 dark:bg-slate-700/70 dark:text-slate-300'
+                        }`}
                       >
-                        <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                        </svg>
-                        Edit Permission
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={3} className="px-6 py-10 text-center text-slate-400 italic dark:text-slate-500">
-                    Tidak ada data role ditemukan.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                        {permCount}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })
+            )}
+          </ul>
         </div>
-      </div>
 
-      {/* ============ Form Edit Permission Role ============ */}
-      {selectedRole && (
+        {/* -------- Panel kanan: permission editor -------- */}
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#0b1220]">
-          {/* Header form */}
-          <div className="border-b border-slate-200 bg-slate-50 px-6 py-3.5 dark:border-slate-800 dark:bg-slate-900/40">
-            <div className="flex items-center gap-2.5">
-              <span className="grid h-8 w-8 place-items-center rounded-lg bg-cyan-500/10 text-cyan-600 ring-1 ring-cyan-500/25 dark:bg-cyan-400/10 dark:text-cyan-300 dark:ring-cyan-400/25">
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="1.9" stroke="currentColor">
-                  <rect x="4" y="11" width="16" height="10" rx="2" />
-                  <path d="M8 11V7a4 4 0 118 0v4" />
+          {!selectedRole ? (
+            // Empty state: belum pilih role
+            <div className="flex h-full min-h-[400px] flex-col items-center justify-center gap-3 p-8 text-center">
+              <span className="grid h-14 w-14 place-items-center rounded-2xl bg-cyan-500/10 text-cyan-600 ring-1 ring-cyan-500/25 dark:bg-cyan-400/10 dark:text-cyan-300 dark:ring-cyan-400/25">
+                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" strokeWidth="1.8" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                 </svg>
               </span>
-              <div>
-                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                  Edit Permission untuk Role{' '}
-                  <span className="bg-gradient-to-r from-cyan-600 to-amber-500 bg-clip-text text-transparent dark:from-cyan-300 dark:to-amber-300">
-                    {selectedRole.name}
-                  </span>
-                </h3>
-                <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500">
-                  pilih permission yang ingin diberikan
-                </p>
-              </div>
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                Pilih role di panel kiri
+              </p>
+              <p className="max-w-sm text-xs text-slate-500 dark:text-slate-400">
+                Setelah role dipilih, kamu bisa mencentang permission yang ingin diberikan ke role tersebut.
+              </p>
             </div>
-          </div>
+          ) : (
+            <form onSubmit={handleSave} className="flex h-full flex-col">
+              {/* Header panel */}
+              <div className="border-b border-slate-200 bg-slate-50 px-6 py-3.5 dark:border-slate-800 dark:bg-slate-900/40">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-amber-500 to-rose-500 text-[11px] font-bold text-white">
+                      {selectedRole.name.slice(0, 2).toUpperCase()}
+                    </span>
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                        Permission untuk{' '}
+                        <span className="bg-gradient-to-r from-cyan-600 to-amber-500 bg-clip-text text-transparent dark:from-cyan-300 dark:to-amber-300">
+                          {selectedRole.name}
+                        </span>
+                      </h3>
+                      <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500">
+                        {selectedIds.length} dari {allPermissions.length} permission dipilih
+                      </p>
+                    </div>
+                  </div>
 
-          <form onSubmit={handleSavePermissions} className="p-6">
-            <div className="mb-6 space-y-2">
-              {allPermissions.map((perm) => {
-                const permId = getId(perm);
-                const checked = selectedPermissionIds.includes(permId);
-                return (
-                  <label
-                    key={permId}
-                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${
-                      checked
-                        ? 'border-cyan-500/40 bg-cyan-50/70 dark:border-cyan-400/40 dark:bg-cyan-500/10'
-                        : 'border-slate-200 hover:border-cyan-400/30 hover:bg-slate-50 dark:border-slate-700 dark:hover:border-cyan-400/30 dark:hover:bg-white/[0.02]'
-                    }`}
-                  >
+                  {/* Search */}
+                  <div className="relative">
+                    <svg
+                      className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      strokeWidth="2"
+                      stroke="currentColor"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z" />
+                    </svg>
                     <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => handleCheckboxChange(permId)}
-                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 dark:border-slate-600 dark:bg-slate-800"
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Cari permission..."
+                      className="w-48 rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-700 placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/30 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-200"
                     />
-                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                      {perm.name}
-                    </p>
-                  </label>
-                );
-              })}
-            </div>
+                  </div>
+                </div>
+              </div>
 
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={() => setSelectedRole(null)}
-                disabled={saving}
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-200 dark:hover:bg-slate-800/60"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-all hover:from-blue-700 hover:to-cyan-700 hover:shadow-blue-600/35 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-400 disabled:shadow-none dark:from-cyan-500 dark:to-indigo-500 dark:shadow-cyan-500/20 dark:hover:from-cyan-600 dark:hover:to-indigo-600"
-              >
-                {saving ? (
-                  <>
-                    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.25" strokeWidth="4" />
-                      <path d="M22 12a10 10 0 00-10-10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
-                    </svg>
-                    Menyimpan...
-                  </>
+              {/* Daftar permission per kategori */}
+              <div className="flex-1 space-y-4 overflow-y-auto p-6">
+                {groupedPermissions.length === 0 ? (
+                  <p className="py-8 text-center text-sm italic text-slate-400 dark:text-slate-500">
+                    {search ? 'Tidak ada permission yang cocok dengan pencarian.' : 'Belum ada permission di sistem.'}
+                  </p>
                 ) : (
-                  <>
-                    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="2.2" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
-                    Simpan Perubahan
-                  </>
+                  groupedPermissions.map((group) => {
+                    const allChecked = group.permissions.every((p) => selectedIds.includes(getId(p)));
+                    const someChecked = group.permissions.some((p) => selectedIds.includes(getId(p)));
+                    return (
+                      <div
+                        key={group.category}
+                        className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800"
+                      >
+                        {/* Category header */}
+                        <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900/40">
+                          <div className="flex items-center gap-2">
+                            <span className="grid h-6 w-6 place-items-center rounded-md bg-cyan-500/10 text-cyan-600 dark:bg-cyan-400/10 dark:text-cyan-300">
+                              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" d={CATEGORY_ICON[group.category] ?? CATEGORY_ICON.Other} />
+                              </svg>
+                            </span>
+                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                              {group.category}
+                            </p>
+                            <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:bg-slate-700/70 dark:text-slate-300">
+                              {group.permissions.filter((p) => selectedIds.includes(getId(p))).length}/{group.permissions.length}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => toggleCategory(group.permissions, !allChecked)}
+                            className="rounded-md px-2 py-1 text-[11px] font-semibold text-cyan-700 transition-colors hover:bg-cyan-500/10 dark:text-cyan-300 dark:hover:bg-cyan-400/10"
+                          >
+                            {allChecked ? 'Hapus semua' : someChecked ? 'Pilih semua' : 'Pilih semua'}
+                          </button>
+                        </div>
+
+                        {/* Permission items */}
+                        <div className="grid gap-1.5 p-3 sm:grid-cols-2">
+                          {group.permissions.map((perm) => {
+                            const permId = getId(perm);
+                            const checked = selectedIds.includes(permId);
+                            return (
+                              <label
+                                key={permId}
+                                className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                                  checked
+                                    ? 'border-cyan-500/40 bg-cyan-50/70 text-cyan-900 dark:border-cyan-400/40 dark:bg-cyan-500/10 dark:text-cyan-100'
+                                    : 'border-slate-200 text-slate-700 hover:border-cyan-400/30 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:border-cyan-400/30 dark:hover:bg-white/[0.02]'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => togglePermission(permId)}
+                                  className="h-4 w-4 shrink-0 rounded border-slate-300 text-cyan-600 focus:ring-cyan-500 dark:border-slate-600 dark:bg-slate-800"
+                                />
+                                <span className="truncate font-mono font-medium">{perm.name}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
-              </button>
-            </div>
-          </form>
+              </div>
+
+              {/* Footer / actions */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/60 px-6 py-3.5 dark:border-slate-800 dark:bg-slate-900/40">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {hasChanges ? (
+                    <span className="inline-flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-300">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+                      Ada perubahan belum disimpan
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                      </svg>
+                      Semua perubahan tersimpan
+                    </span>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedIds(baselineIds);
+                      setNotice(null);
+                    }}
+                    disabled={saving || !hasChanges}
+                    className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/40 dark:text-slate-200 dark:hover:bg-slate-800/60"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || !hasChanges}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-600 px-4 py-2 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 transition-all hover:from-blue-700 hover:to-cyan-700 disabled:cursor-not-allowed disabled:bg-slate-400 disabled:shadow-none dark:from-cyan-500 dark:to-indigo-500 dark:shadow-cyan-500/20 dark:hover:from-cyan-600 dark:hover:to-indigo-600"
+                  >
+                    {saving ? (
+                      <>
+                        <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                          <circle cx="12" cy="12" r="10" stroke="currentColor" strokeOpacity="0.25" strokeWidth="4" />
+                          <path d="M22 12a10 10 0 00-10-10" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+                        </svg>
+                        Menyimpan...
+                      </>
+                    ) : (
+                      <>
+                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth="2.2" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        </svg>
+                        Simpan
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
